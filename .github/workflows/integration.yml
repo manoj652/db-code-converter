@@ -1,0 +1,83 @@
+name: Equivalence (live SQL Server, Oracle, PostgreSQL)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  equivalence:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "REMOVED"
+        ports: ["1433:1433"]
+      oracle:
+        image: gvenzl/oracle-free:23-slim
+        env:
+          ORACLE_PASSWORD: REMOVED
+        ports: ["1521:1521"]
+        options: >-
+          --health-cmd healthcheck.sh --health-interval 10s --health-timeout 5s --health-retries 30
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: REMOVED
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      PG_DSN: postgresql://postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Microsoft ODBC Driver 18
+        run: |
+          # GitHub's Ubuntu images already list packages.microsoft.com; add it only when missing.
+          if ! grep -rqs "packages.microsoft.com/ubuntu" /etc/apt/sources.list /etc/apt/sources.list.d/; then
+            curl -sSL https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
+            echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft-prod.gpg] https://packages.microsoft.com/ubuntu/22.04/prod jammy main" \
+              | sudo tee /etc/apt/sources.list.d/microsoft-prod.list
+          fi
+          sudo apt-get update
+          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 unixodbc
+      - run: pip install -e ".[all,dev]"
+
+      - name: Source databases (SQL Server routines, Oracle package)
+        run: |
+          python scripts/live_lab.py sqlserver
+          python scripts/live_lab.py oracle
+
+      - name: Convert and compile on PostgreSQL
+        run: |
+          migconv convert examples/tsql/corebanking.sql examples/oracle/loans.sql \
+            --map dbo=core --map LOANS=loans --snake-case --target aurora-postgresql \
+            --check-dsn "$PG_DSN" --schema-sql examples/target/postgres_schema.sql \
+            -o migconv-out --fail-on never
+          cat migconv-out/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Deploy converted code
+        run: python scripts/live_lab.py postgres migconv-out
+
+      - name: Equivalence - SQL Server vs PostgreSQL
+        run: migconv verify examples/verify/corebanking.yaml --junit migconv-out/equivalence-corebanking.xml
+
+      - name: Equivalence - Oracle vs PostgreSQL
+        run: migconv verify examples/verify/loans.yaml --junit migconv-out/equivalence-loans.xml
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-conversion
+          path: migconv-out/

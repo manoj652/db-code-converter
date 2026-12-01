@@ -124,3 +124,20 @@ def test_flatten_mapper():
 def test_non_sql_strings_ignored(tmp_path):
     (tmp_path / "A.java").write_text('class A { String s = "Select your account"; String t = "hello"; }')
     assert find_sql([tmp_path]) == [] or all("Select your" not in f.sql for f in find_sql([tmp_path]))
+
+
+def test_auto_dialect_for_a_mixed_estate():
+    out = scan_app([EX / "app"], "auto", Naming(MAPS, snake_case=True))
+    assert len(out) == 12 and not any(i.rule == "MC-PARSE" for o in out for i in o.issues)
+    by_file = {Path(o.source_file).name: o.dialect for o in out}
+    assert by_file == {"AccountDao.java": "tsql", "StatementRepository.cs": "tsql", "LoanMapper.xml": "oracle"}
+
+
+@pytest.mark.parametrize(("sql", "dialect"), [
+    ("SELECT TOP 5 a FROM dbo.T", "tsql"), ("SELECT NVL(a, 0) FROM t WHERE ROWNUM <= 1", "oracle"),
+    ("SELECT a FROM t", "tsql"),
+])
+def test_guess_dialect(sql, dialect):
+    from migconv.appscan import guess_dialect
+
+    assert guess_dialect(sql, "tsql") == dialect

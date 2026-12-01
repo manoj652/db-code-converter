@@ -133,53 +133,73 @@ def find_sql(paths: list[Path]) -> list[Found]:
 _PARAM = re.compile(r"#\{\s*([\w.]+)[^}]*\}|\$\{\s*([\w.]+)\s*\}")
 
 
-def scan_app(paths: list[Path], dialect: str, naming: Naming) -> list[ConvertedObject]:
-    xl = Translator(dialect, naming)
+_TSQL_HINTS = re.compile(r"\bTOP\s*\(?\d|\bISNULL\s*\(|\bGETDATE\s*\(|\bNOLOCK\b|\bDATEDIFF\s*\(|\[\w+\]|"
+                         r"(?<![@\w])@\w+|\{\s*call\b|^\s*EXEC\b|\bdbo\.", re.I | re.M)
+_ORACLE_HINTS = re.compile(r"\bNVL2?\s*\(|\bROWNUM\b|\bSYSDATE\b|\(\+\)|\bDECODE\s*\(|\.NEXTVAL\b|"
+                           r"\bFROM\s+dual\b|#\{", re.I)
+
+
+def guess_dialect(sql: str, default: str) -> str:
+    t, o = len(_TSQL_HINTS.findall(sql)), len(_ORACLE_HINTS.findall(sql))
+    if t > o:
+        return "tsql"
+    if o > t:
+        return "oracle"
+    return default
+
+
+def scan_app(paths: list[Path], dialect: str, naming: Naming, default: str = "tsql") -> list[ConvertedObject]:
+    """dialect 'auto' decides per statement (mixed estates: Java on SQL Server, MyBatis on Oracle)."""
     out = []
     for f in find_sql(paths):
-        obj = ConvertedObject("app-sql", f.file, f"line {f.line}", f.file, f.line, f.sql, "", f"line {f.line}")
-        obj.dialect = dialect
-        sql, params = f.sql, []
-
-        def mark(name: str, kind: str) -> str:
-            params.append((name, kind))
-            return f"migconv_p_{len(params)}"
-
-        masked = _PARAM.sub(lambda m: mark(m.group(1) or m.group(2), m.group(0)[0]), sql)
-        if dialect == "tsql":  # ADO.NET @Param placeholders stay named parameters (Npgsql accepts @name)
-            masked = re.sub(r"(?<![@\w])@(\w+)", lambda m: mark(m.group(1), "@"), masked)
-        counter = iter(range(1, 100_000))
-        masked = re.sub(r"\?", lambda _m: f"migconv_q_{next(counter)}", masked)
-        if any(kind == "$" for _, kind in params):
-            obj.add("MC-DYNAMIC-SQL", "MyBatis ${...} substitution is string concatenation: injection risk",
-                    f.line, sql, "Use #{...} parameters")
-        if f.origin == "mybatis-dynamic":
-            obj.add("MC-APP-SQL", "Dynamic MyBatis SQL (<if>/<where>/<foreach>) analysed in flattened form", f.line)
-        call = re.match(r"\s*(\{\s*call\s+|EXEC(?:UTE)?\s+)([\w.\[\]]+)", masked, re.I)
-        try:
-            if call:
-                target = masked
-                obj.add("MC-APP-SQL", "Stored-procedure call: use CALL; result sets come back as refcursors",
-                        f.line, sql, f"CALL {naming.qualified(*_split_name(call.group(2)))}(...)")
-            else:
-                target = xl.statement(masked, obj, f.line, {})
-        except Todo as e:
-            obj.add(e.rule, str(e), f.line, sql)
-            target = sql
-        target = _restore(target, params)
-        obj.target_text = target
-        if call or any(i.severity == "error" for i in obj.issues):
-            out.append(obj)
-            continue
-        portable = _portable(masked, dialect, params, sql)
-        if portable and not obj.issues:
-            same = _norm(sql) == _norm(target)
-            obj.add("MC-APP-SQL-OK", "Portable as written" if same else "Portable; only object names change",
-                    f.line, None, None if same else target)
-        else:
-            obj.add("MC-APP-SQL", "Dialect-specific SQL: use the converted statement", f.line, sql, target)
-        out.append(obj)
+        stmt_dialect = guess_dialect(f.sql, default) if dialect == "auto" else dialect
+        out.append(_scan_one(f, stmt_dialect, naming))
     return out
+
+
+def _scan_one(f: Found, dialect: str, naming: Naming) -> ConvertedObject:
+    xl = Translator(dialect, naming)
+    obj = ConvertedObject("app-sql", f.file, f"line {f.line}", f.file, f.line, f.sql, "", f"line {f.line}")
+    obj.dialect = dialect
+    sql, params = f.sql, []
+
+    def mark(name: str, kind: str) -> str:
+        params.append((name, kind))
+        return f"migconv_p_{len(params)}"
+
+    masked = _PARAM.sub(lambda m: mark(m.group(1) or m.group(2), m.group(0)[0]), sql)
+    if dialect == "tsql":  # ADO.NET @Param placeholders stay named parameters (Npgsql accepts @name)
+        masked = re.sub(r"(?<![@\w])@(\w+)", lambda m: mark(m.group(1), "@"), masked)
+    counter = iter(range(1, 100_000))
+    masked = re.sub(r"\?", lambda _m: f"migconv_q_{next(counter)}", masked)
+    if any(kind == "$" for _, kind in params):
+        obj.add("MC-DYNAMIC-SQL", "MyBatis ${...} substitution is string concatenation: injection risk",
+                f.line, sql, "Use #{...} parameters")
+    if f.origin == "mybatis-dynamic":
+        obj.add("MC-APP-SQL", "Dynamic MyBatis SQL (<if>/<where>/<foreach>) analysed in flattened form", f.line)
+    call = re.match(r"\s*(\{\s*call\s+|EXEC(?:UTE)?\s+)([\w.\[\]]+)", masked, re.I)
+    try:
+        if call:
+            target = masked
+            obj.add("MC-APP-SQL", "Stored-procedure call: use CALL; result sets come back as refcursors",
+                    f.line, sql, f"CALL {naming.qualified(*_split_name(call.group(2)))}(...)")
+        else:
+            target = xl.statement(masked, obj, f.line, {})
+    except Todo as e:
+        obj.add(e.rule, str(e), f.line, sql)
+        target = sql
+    target = _restore(target, params)
+    obj.target_text = target
+    if call or any(i.severity == "error" for i in obj.issues):
+        return obj
+    portable = _portable(masked, dialect, params, sql)
+    if portable and not obj.issues:
+        same = _norm(sql) == _norm(target)
+        obj.add("MC-APP-SQL-OK", "Portable as written" if same else "Portable; only object names change",
+                f.line, None, None if same else target)
+    else:
+        obj.add("MC-APP-SQL", "Dialect-specific SQL: use the converted statement", f.line, sql, target)
+    return obj
 
 
 def _restore(text: str, params: list[tuple[str, str]]) -> str:
