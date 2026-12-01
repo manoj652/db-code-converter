@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code conversion: {{ r.project }}</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #14171c; --muted: #5d6673; --line: #e3e6eb;
+    --err: #c8323c; --err-bg: #fdecee; --warn: #b26b00; --warn-bg: #fff4e0; --info: #2f63c7; --info-bg: #eaf1ff;
+    --ok: #1d8a4f; --ok-bg: #e6f6ed; --accent: #0f5ea8; --code: #f3f4f7;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1216; --panel: #171b21; --ink: #e8ebef; --muted: #9aa3ae; --line: #2a3039;
+      --err: #ff6b74; --err-bg: #3a1a1e; --warn: #f0a640; --warn-bg: #36280f; --info: #79a6ff; --info-bg: #17233b;
+      --ok: #4fd18b; --ok-bg: #12301f; --accent: #6aaeff; --code: #11151a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 28px 24px 60px; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+  .brand { font: 600 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  h1 { font-size: 24px; margin: 4px 0 2px; } h2 { font-size: 16px; margin: 0 0 12px; }
+  .muted { color: var(--muted); }
+  .pill { display: inline-block; padding: 6px 14px; border-radius: 999px; font-weight: 700; font-size: 13px; letter-spacing: .03em; }
+  .pill.bad { background: var(--err-bg); color: var(--err); } .pill.warn { background: var(--warn-bg); color: var(--warn); }
+  .pill.good { background: var(--ok-bg); color: var(--ok); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin-top: 18px; }
+  .ends { display: grid; grid-template-columns: 1fr auto 1fr; gap: 14px; margin-top: 20px; }
+  .end { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .end .tag { font: 600 11px var(--mono); text-transform: uppercase; color: var(--muted); letter-spacing: .08em; }
+  .end .name { font-size: 17px; font-weight: 650; margin: 4px 0 8px; }
+  .end dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0; font-size: 13px; }
+  .end dt { color: var(--muted); } .end dd { margin: 0; word-break: break-word; }
+  .arrow { display: flex; align-items: center; font-size: 26px; color: var(--muted); }
+  .kpis { display: grid; grid-template-columns: 190px repeat(5, 1fr); gap: 14px; margin-top: 18px; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .kpi .v { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .kpi .l { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+  .kpi.err .v { color: var(--err); } .kpi.warn .v { color: var(--warn); } .kpi.ok .v { color: var(--ok); }
+  .score { display: flex; align-items: center; gap: 12px; }
+  .ring { --p: 0; width: 64px; height: 64px; border-radius: 50%; background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--line) 0);
+    display: grid; place-items: center; }
+  .ring span { width: 50px; height: 50px; border-radius: 50%; background: var(--panel); display: grid; place-items: center; font-weight: 700; font-size: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em;
+    padding: 8px 10px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); }
+  td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .mono, code { font-family: var(--mono); font-size: 12px; }
+  .sev { display: inline-block; min-width: 64px; text-align: center; padding: 2px 8px; border-radius: 6px; font-size: 11px;
+    font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+  .sev.error { background: var(--err-bg); color: var(--err); } .sev.warning { background: var(--warn-bg); color: var(--warn); }
+  .sev.info { background: var(--info-bg); color: var(--info); }
+  .risk { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 6px; font-size: 10px; font-weight: 700;
+    background: var(--err-bg); color: var(--err); letter-spacing: .04em; }
+  .st { font-size: 12px; font-weight: 650; white-space: nowrap; }
+  .st.s-converted { color: var(--ok); } .st.s-review { color: var(--warn); } .st.s-manual, .st.s-fail { color: var(--err); }
+  .rec { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .chip { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+  .chip[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  input[type=search] { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; min-width: 260px; flex: 1; }
+  .scroll { max-height: 620px; overflow: auto; }
+  details.code { border-top: 1px solid var(--line); padding: 10px 0; }
+  details.code summary { cursor: pointer; font-weight: 600; }
+  .sbs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+  .sbs pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0; overflow: auto;
+    max-height: 520px; font: 12px/1.45 var(--mono); white-space: pre; }
+  .sbs .cap { font: 600 11px var(--mono); text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+  .todo { color: var(--err); font-weight: 700; }
+  footer { margin-top: 28px; color: var(--muted); font-size: 12px; }
+  @media (max-width: 900px) { .kpis { grid-template-columns: repeat(2, 1fr); } .ends, .sbs { grid-template-columns: 1fr; } }
+  @media print { .toolbar { display: none; } .scroll { max-height: none; overflow: visible; } details.code { display: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="brand">migconv · database code conversion report</div>
+      <h1>{{ r.project }}</h1>
+      <div class="muted">Generated {{ generated }} · migconv {{ r.metadata.tool_version }}
+        {% if r.metadata.compile_check %} · compiled on {{ r.metadata.compile_check.server }}{% if r.metadata.compile_check.plpgsql_check %} + plpgsql_check{% endif %}{% endif %}</div>
+    </div>
+    {% set cls = 'bad' if 'MANUAL' in r.verdict else ('warn' if 'REVIEW' in r.verdict else 'good') %}
+    <span class="pill {{ cls }}">{{ r.verdict }}</span>
+  </header>
+
+  <section class="ends">
+    <div class="end">
+      <div class="tag">source code</div>
+      <div class="name">{{ dialect_label }}</div>
+      <dl>
+        <dt>Objects</dt><dd>{{ s.objects }}</dd>
+        <dt>Files</dt><dd>{{ r.metadata.source_files|length }}</dd>
+        <dt>App SQL</dt><dd>{{ s.app_sql }} statement(s)</dd>
+      </dl>
+    </div>
+    <div class="arrow">→</div>
+    <div class="end">
+      <div class="tag">target</div>
+      <div class="name">{{ r.metadata.target_label }}</div>
+      <dl>
+        <dt>Schema map</dt><dd class="mono">{% for k, v in r.metadata.schema_map.items() %}{{ k }} → {{ v }} {% else %}none{% endfor %}</dd>
+        <dt>Names</dt><dd>{{ 'CamelCase → snake_case' if r.metadata.snake_case else 'lower case' }}</dd>
+        <dt>Compiled</dt><dd>{% if s.compile_checked %}{{ s.compiled }} / {{ s.compile_checked }} objects{% else %}not checked (use --check-dsn){% endif %}</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="kpis">
+    {% set ring = 'var(--ok)' if s.automation_rate >= 85 else ('var(--warn)' if s.automation_rate >= 60 else 'var(--err)') %}
+    <div class="kpi score">
+      <div class="ring" style="--p: {{ s.automation_rate }}; --c: {{ ring }}"><span>{{ s.automation_rate }}%</span></div>
+      <div><div class="l">Automated</div><div class="muted" style="font-size:12px">objects with no TODO</div></div>
+    </div>
+    <div class="kpi ok"><div class="v">{{ s.statuses['converted'] }}</div><div class="l">Converted</div></div>
+    <div class="kpi warn"><div class="v">{{ s.statuses['converted, review'] }}</div><div class="l">Review</div></div>
+    <div class="kpi err"><div class="v">{{ s.statuses['needs manual work'] + s.statuses['does not compile'] }}</div><div class="l">Manual work</div></div>
+    <div class="kpi"><div class="v">{{ s.effort_hours }}</div><div class="l">Est. effort (hours)</div></div>
+    <div class="kpi {{ 'err' if s.banking_risk_items else '' }}"><div class="v">{{ s.banking_risk_items }}</div><div class="l">Banking-risk items</div></div>
+  </section>
+
+  <section class="panel">
+    <h2>Objects <span class="muted" style="font-weight:400">({{ r.objects|length }})</span></h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Kind</th><th>Source</th><th>Target</th><th>Status</th><th class="num">Errors</th><th class="num">Warnings</th>
+          <th class="num">Effort (min)</th><th>Compile</th></tr></thead>
+        <tbody>
+        {% for o in r.objects %}
+        {% set e = o.issues|selectattr('severity', 'equalto', 'error')|list|length %}
+        {% set w = o.issues|selectattr('severity', 'equalto', 'warning')|list|length %}
+        {% set sc = {'converted': 's-converted', 'converted, review': 's-review', 'needs manual work': 's-manual', 'does not compile': 's-fail'}[o.status] %}
+        <tr>
+          <td>{{ o.kind }}</td>
+          <td class="mono"><a href="#obj-{{ loop.index }}" style="color:inherit">{{ o.source }}</a></td>
+          <td class="mono">{{ o.target }}</td>
+          <td><span class="st {{ sc }}">{{ o.status }}</span></td>
+          <td class="num" style="{{ 'color:var(--err);font-weight:700' if e else '' }}">{{ e }}</td>
+          <td class="num" style="{{ 'color:var(--warn);font-weight:700' if w else '' }}">{{ w }}</td>
+          <td class="num">{{ o.effort_minutes }}</td>
+          <td>{% if o.compiled is none %}<span class="muted">—</span>{% elif o.compiled %}<span class="st s-converted">✓ compiles</span>{% else %}<span class="st s-fail" title="{{ o.compile_error }}">✗ {{ (o.compile_error or '')[:60] }}</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Action items <span class="muted" style="font-weight:400">(<span id="shown">{{ items|length }}</span> of {{ items|length }})</span></h2>
+    <div class="toolbar">
+      <button class="chip" data-sev="error" aria-pressed="true">Errors · {{ s.counts.error }}</button>
+      <button class="chip" data-sev="warning" aria-pressed="true">Warnings · {{ s.counts.warning }}</button>
+      <button class="chip" data-sev="info" aria-pressed="false">Info · {{ s.counts.info }}</button>
+      <button class="chip" id="riskonly" aria-pressed="false">Banking risk only</button>
+      <input type="search" id="q" placeholder="Search object, rule or message…" aria-label="Search action items">
+    </div>
+    <div class="scroll">
+      <table id="items">
+        <thead><tr><th>Severity</th><th>Object</th><th>Line</th><th>Action item</th><th>Rule</th></tr></thead>
+        <tbody>
+        {% for i in items %}
+        <tr data-sev="{{ i.severity }}" data-risk="{{ 1 if i.banking_risk else 0 }}">
+          <td><span class="sev {{ i.severity }}">{{ i.severity }}</span>{% if i.banking_risk %}<span class="risk" title="Banking risk: money, transactions, audit or time handling">BANK</span>{% endif %}</td>
+          <td class="mono">{{ i.object }}</td>
+          <td class="num">{{ i.line or '' }}</td>
+          <td>{{ i.message }}{% if i.suggestion %}<div class="rec">→ <code>{{ i.suggestion[:240] }}</code></div>{% endif %}
+            {% if i.snippet %}<div class="rec mono">{{ i.snippet[:160] }}</div>{% endif %}</td>
+          <td class="mono" style="white-space:nowrap" title="{{ rules.get(i.rule, ('', 0, false, ''))[3] }}">{{ i.rule }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {% if r.app_sql %}
+  <section class="panel">
+    <h2>Application SQL <span class="muted" style="font-weight:400">({{ r.app_sql|length }} statement(s) in application code)</span></h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Location</th><th>Status</th><th>Source SQL</th><th>Suggested target SQL</th></tr></thead>
+        <tbody>
+        {% for a in r.app_sql %}
+        {% set sc = {'converted': 's-converted', 'converted, review': 's-review', 'needs manual work': 's-manual', 'does not compile': 's-fail'}[a.status] %}
+        <tr>
+          <td class="mono">{{ a.file.split('/')[-1] }}:{{ a.line }}</td>
+          <td><span class="st {{ sc }}">{{ a.status }}</span></td>
+          <td class="mono" style="max-width:420px">{{ app_source[loop.index0][:400] }}</td>
+          <td class="mono" style="max-width:420px">{{ app_target[loop.index0][:400] }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="panel">
+    <h2>Source and converted code</h2>
+    {% for o in r.objects %}
+    <details class="code" id="obj-{{ loop.index }}">
+      <summary><span class="mono">{{ o.source }}</span> → <span class="mono">{{ o.target }}</span> · <span class="muted">{{ o.status }}</span></summary>
+      <div class="sbs">
+        <div><div class="cap">source · {{ o.file.split('/')[-1] }}:{{ o.line }}</div><pre>{{ sources[loop.index0] }}</pre></div>
+        <div><div class="cap">target</div><pre>{{ targets[loop.index0] }}</pre></div>
+      </div>
+    </details>
+    {% endfor %}
+  </section>
+
+  <footer>
+    Effort is an estimate: 10 minutes of review per object plus a per-rule allowance ({{ s.effort_hours }} h in total).
+    Every unconverted path is a <span class="mono">MIGCONV-TODO</span> that raises if executed, so nothing is silently skipped.
+    <b>BANK</b> marks rules about money, transactions, audit trails, time zones and security.
+  </footer>
+</div>
+<script>
+(function () {
+  const rows = [...document.querySelectorAll('#items tbody tr')];
+  const chips = [...document.querySelectorAll('.chip[data-sev]')];
+  const risk = document.getElementById('riskonly'), q = document.getElementById('q'), shown = document.getElementById('shown');
+  function apply() {
+    const on = new Set(chips.filter(c => c.getAttribute('aria-pressed') === 'true').map(c => c.dataset.sev));
+    const r = risk.getAttribute('aria-pressed') === 'true', t = q.value.trim().toLowerCase(); let n = 0;
+    rows.forEach(row => {
+      const ok = on.has(row.dataset.sev) && (!r || row.dataset.risk === '1') && (!t || row.textContent.toLowerCase().includes(t));
+      row.style.display = ok ? '' : 'none'; if (ok) n++;
+    });
+    shown.textContent = n;
+  }
+  [...chips, risk].forEach(c => c.addEventListener('click', () => {
+    c.setAttribute('aria-pressed', c.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'); apply(); }));
+  q.addEventListener('input', apply); apply();
+})();
+</script>
+</body>
+</html>

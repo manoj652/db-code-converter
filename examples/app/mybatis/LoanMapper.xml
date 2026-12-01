@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- Loan servicing mapper, written against Oracle -->
+<mapper namespace="com.example.loans.LoanMapper">
+
+  <select id="findOverdue" resultType="map">
+    SELECT l.loan_id, NVL(s.emi_amt, 0) AS emi_amt
+      FROM loans.loan_accounts l, loans.repayment_schedule s
+     WHERE s.loan_id(+) = l.loan_id
+       AND s.due_date &lt; SYSDATE
+  </select>
+
+  <select id="latestLoans" resultType="map">
+    SELECT loan_id, principal_amt FROM loans.loan_accounts
+     WHERE branch_code = #{branch} AND ROWNUM &lt;= 50
+  </select>
+
+  <select id="searchLoans" resultType="map">
+    SELECT loan_id, status FROM loans.loan_accounts
+    <where>
+      <if test="status != null">status = #{status}</if>
+    </where>
+    ORDER BY ${sortColumn}
+  </select>
+
+  <insert id="addAccrual">
+    INSERT INTO loans.interest_accruals (accrual_id, loan_id, accrual_date, accrued_amt)
+    VALUES (loans.accrual_seq.NEXTVAL, #{loanId}, TRUNC(SYSDATE), #{amount})
+  </insert>
+
+  <update id="closeLoan">
+    UPDATE loans.loan_accounts SET status = 'CLOSED' WHERE loan_id = #{loanId}
+  </update>
+</mapper>
