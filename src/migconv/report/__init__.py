@@ -12,7 +12,7 @@ from jinja2 import Environment, PackageLoader
 from ..convert import Run
 from ..issues import RULES, SEVERITY_RANK
 
-DIALECTS = {"tsql": "SQL Server T-SQL", "oracle": "Oracle PL/SQL", "tsql+oracle": "T-SQL + PL/SQL"}
+DIALECTS = {"tsql": "SQL Server T-SQL", "oracle": "Oracle PL/SQL", "oracle+tsql": "SQL Server T-SQL + Oracle PL/SQL"}
 
 
 def write_reports(run: Run, formats: list[str], out_dir: Path) -> list[Path]:

@@ -75,8 +75,8 @@ def convert(
     with console.status("Converting…"):
         run = run_conversion(list(sources), target, None if dialect == "auto" else dialect, maps, snake_case, project)
         if app_code:
-            d = run.source_dialect.split("+")[0] if dialect == "auto" else dialect
-            run.app_sql = scan_app(list(app_code), d, Naming(maps, snake_case))
+            default = "oracle" if run.source_dialect == "oracle" else "tsql"
+            run.app_sql = scan_app(list(app_code), dialect, Naming(maps, snake_case), default)
         if check_dsn:
             compile_check(run, check_dsn, schema_sql)
     files = write_code(run, out)
@@ -113,7 +113,7 @@ def assess(
 @app.command("scan-app")
 def scan_app_cmd(
     paths: list[Path] = typer.Argument(..., help="Application source folders (Java, Kotlin, C#, Python, MyBatis XML)"),
-    dialect: str = typer.Option(..., help="tsql | oracle (the database the app talks to today)"),
+    dialect: str = typer.Option("auto", help="auto | tsql | oracle (the database the app talks to today)"),
     schema_map: list[str] = typer.Option([], "--map"),
     snake_case: bool = typer.Option(False),
     out: Path = typer.Option(Path("migconv-app"), "--out", "-o"),

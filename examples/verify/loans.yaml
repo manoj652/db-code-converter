@@ -1,0 +1,56 @@
+# Equivalence: Oracle PL/SQL loan package vs the converted PL/pgSQL. Every case is rolled back on both sides.
+#   migconv verify examples/verify/loans.yaml
+source:
+  engine: oracle
+  user: system
+  password: "${ORA_PASSWORD:-migconv}"
+  dsn: "${ORA_HOST:-localhost}:1521/${ORA_SERVICE:-FREEPDB1}"
+target:
+  engine: postgres
+  dsn: "${PG_DSN:-postgresql://postgres:postgres@localhost:5432/postgres}"
+
+cases:
+  - name: EMI calculation
+    check:
+      source: "SELECT loans.loan_pkg.calc_emi(100000, 12, 12), loans.loan_pkg.calc_emi(50000, 0, 10), loans.loan_pkg.calc_emi(2500000, 8.5, 240) FROM dual"
+      target: "SELECT loan_pkg.calc_emi(100000, 12, 12), loan_pkg.calc_emi(50000, 0, 10), loan_pkg.calc_emi(2500000, 8.5, 240)"
+
+  - name: Repayment schedule (amounts and due dates)
+    source: "BEGIN loans.loan_pkg.build_schedule(1001); END;"
+    target: "CALL loan_pkg.build_schedule(1001)"
+    check:
+      source: "SELECT installment_no, due_date, emi_amt, principal_component, interest_component FROM loans.repayment_schedule WHERE loan_id = 1001 ORDER BY installment_no"
+      target: "SELECT installment_no, due_date, emi_amt, principal_component, interest_component FROM loans.repayment_schedule WHERE loan_id = 1001 ORDER BY installment_no"
+
+  - name: Zero-rate loan schedule
+    source: "BEGIN loans.loan_pkg.build_schedule(1002); END;"
+    target: "CALL loan_pkg.build_schedule(1002)"
+    check:
+      source: "SELECT COUNT(*), SUM(emi_amt), SUM(interest_component) FROM loans.repayment_schedule WHERE loan_id = 1002"
+      target: "SELECT COUNT(*), SUM(emi_amt), SUM(interest_component) FROM loans.repayment_schedule WHERE loan_id = 1002"
+
+  - name: Unknown loan raises on both sides
+    expect_error: true
+    source: "BEGIN loans.loan_pkg.build_schedule(4242); END;"
+    target: "CALL loan_pkg.build_schedule(4242)"
+
+  - name: Outstanding principal after schedule
+    source: "BEGIN loans.loan_pkg.build_schedule(1001); END;"
+    target: "CALL loan_pkg.build_schedule(1001)"
+    check:
+      source: "SELECT loans.outstanding_principal(1001) FROM dual"
+      target: "SELECT loans.outstanding_principal(1001)"
+
+  - name: Daily interest accrual
+    source: "DECLARE n NUMBER; BEGIN loans.loan_pkg.accrue_interest(DATE '2026-12-01', n); END;"
+    target: "CALL loan_pkg.accrue_interest('2026-12-01', NULL)"
+    check:
+      source: "SELECT loan_id, accrual_date, ROUND(accrued_amt, 10) FROM loans.interest_accruals ORDER BY loan_id"
+      target: "SELECT loan_id, accrual_date, ROUND(accrued_amt, 10) FROM loans.interest_accruals ORDER BY loan_id"
+
+  - name: Status-history trigger
+    source: "UPDATE loans.loan_accounts SET status = 'CLOSED' WHERE loan_id = 1002"
+    target: "UPDATE loans.loan_accounts SET status = 'CLOSED' WHERE loan_id = 1002"
+    check:
+      source: "SELECT loan_id, message FROM loans.loan_audit_log WHERE message LIKE 'Status%' ORDER BY loan_id"
+      target: "SELECT loan_id, message FROM loans.loan_audit_log WHERE message LIKE 'Status%' ORDER BY loan_id"

@@ -1,0 +1,57 @@
+# Publishes the sample conversion and assessment reports as a live demo on GitHub Pages.
+# One-time setup: repo Settings -> Pages -> Source: "GitHub Actions".
+name: Demo site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[postgres]"
+      - run: |
+          migconv convert examples/tsql/corebanking.sql examples/oracle/loans.sql \
+            --map dbo=core --map LOANS=loans --snake-case --target aurora-postgresql --app examples/app \
+            --check-dsn postgresql://postgres:postgres@localhost:5432/postgres \
+            --schema-sql examples/target/postgres_schema.sql \
+            --project "CoreBanking & loan book: SQL Server + Oracle -> Aurora PostgreSQL" \
+            -o site/conversion -f html,json,md --fail-on never
+          migconv assess examples/tsql/batch_ops.sql --target azure-sql-database \
+            --project "Nightly operations: SQL Server -> Azure SQL Database" -o site/assessment -f html,json,md
+          cp docs/index.html site/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

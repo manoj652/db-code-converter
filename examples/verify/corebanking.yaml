@@ -1,0 +1,57 @@
+# Equivalence: SQL Server routines vs the converted PL/pgSQL. Every case is rolled back on both sides.
+#   migconv verify examples/verify/corebanking.yaml
+source:
+  engine: sqlserver
+  odbc: "DRIVER={${MSSQL_DRIVER:-ODBC Driver 18 for SQL Server}};SERVER=${MSSQL_HOST:-localhost},1433;DATABASE=CoreBanking;UID=sa;PWD=${MSSQL_SA_PASSWORD:-Migconv!Passw0rd};Encrypt=yes;TrustServerCertificate=yes"
+target:
+  engine: postgres
+  dsn: "${PG_DSN:-postgresql://postgres:postgres@localhost:5432/postgres}"
+
+cases:
+  - name: Transfer moves money between accounts
+    source: "DECLARE @r uniqueidentifier; EXEC dbo.usp_TransferFunds 1, 2, 250.50, 'UPI', @r OUTPUT;"
+    target: "CALL core.usp_transfer_funds(1, 2, 250.50, 'UPI', NULL)"
+    check:
+      source: "SELECT AccountId, Balance, AvailableBalance FROM dbo.Accounts ORDER BY AccountId"
+      target: "SELECT account_id, balance, available_balance FROM core.accounts ORDER BY account_id"
+
+  - name: Transfer writes debit and credit postings
+    source: "DECLARE @r uniqueidentifier; EXEC dbo.usp_TransferFunds 1, 2, 99.99, 'NEFT', @r OUTPUT;"
+    target: "CALL core.usp_transfer_funds(1, 2, 99.99, 'NEFT', NULL)"
+    check:
+      source: "SELECT AccountId, TxnType, Amount, CurrencyCode, ChannelCode FROM dbo.Transactions ORDER BY AccountId, TxnType"
+      target: "SELECT account_id, txn_type, amount, currency_code, channel_code FROM core.transactions ORDER BY account_id, txn_type"
+
+  - name: Audit trigger records every posting
+    source: "DECLARE @r uniqueidentifier; EXEC dbo.usp_TransferFunds 1, 2, 10, 'UPI', @r OUTPUT;"
+    target: "CALL core.usp_transfer_funds(1, 2, 10, 'UPI', NULL)"
+    check:
+      source: "SELECT TableName, Action, COUNT(*) FROM dbo.AuditTrail GROUP BY TableName, Action"
+      target: "SELECT table_name, action, COUNT(*) FROM core.audit_trail GROUP BY table_name, action"
+
+  - name: Insufficient funds is rejected on both sides
+    expect_error: true
+    source: "DECLARE @r uniqueidentifier; EXEC dbo.usp_TransferFunds 1, 2, 999999, 'UPI', @r OUTPUT;"
+    target: "CALL core.usp_transfer_funds(1, 2, 999999, 'UPI', NULL)"
+
+  - name: Cross-currency transfer is rejected on both sides
+    expect_error: true
+    source: "DECLARE @r uniqueidentifier; EXEC dbo.usp_TransferFunds 1, 3, 5, 'UPI', @r OUTPUT;"
+    target: "CALL core.usp_transfer_funds(1, 3, 5, 'UPI', NULL)"
+
+  - name: Monthly interest posts the same amounts
+    source: "EXEC dbo.usp_PostMonthlyInterest '2026-12-01', 6.0;"
+    target: "CALL core.usp_post_monthly_interest('2026-12-01', 6.0, NULL)"
+    check:
+      source: "SELECT AccountId, Balance FROM dbo.Accounts ORDER BY AccountId"
+      target: "SELECT account_id, balance FROM core.accounts ORDER BY account_id"
+
+  - name: Available-balance function
+    check:
+      source: "SELECT dbo.fn_AvailableBalance(1), dbo.fn_AvailableBalance(2), dbo.fn_AvailableBalance(999)"
+      target: "SELECT core.fn_available_balance(1), core.fn_available_balance(2), core.fn_available_balance(999)"
+
+  - name: Balances view
+    check:
+      source: "SELECT CurrencyCode, BranchCode, Accounts, Balance FROM dbo.vw_AccountBalances ORDER BY CurrencyCode"
+      target: "SELECT currency_code, branch_code, accounts, balance FROM core.vw_account_balances ORDER BY currency_code"

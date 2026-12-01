@@ -1,0 +1,23 @@
+# Local equivalence lab: SQL Server and Oracle sources, PostgreSQL target (stands in for Aurora / AlloyDB / Cloud SQL).
+#   docker compose up -d
+#   python scripts/live_lab.py sqlserver && python scripts/live_lab.py oracle
+#   migconv convert examples/tsql/corebanking.sql examples/oracle/loans.sql --map dbo=core --map LOANS=loans --snake-case -o migconv-out
+#   python scripts/live_lab.py postgres migconv-out
+#   migconv verify examples/verify/corebanking.yaml && migconv verify examples/verify/loans.yaml
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "Migconv!Passw0rd"
+    ports: ["1433:1433"]
+  oracle:
+    image: gvenzl/oracle-free:23-slim
+    environment:
+      ORACLE_PASSWORD: migconv
+    ports: ["1521:1521"]
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: postgres
+    ports: ["5432:5432"]
