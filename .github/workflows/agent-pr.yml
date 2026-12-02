@@ -1,0 +1,116 @@
+# Example automation: the conversion agent proposes, a named person approves, a pull request carries the result.
+#
+#   1. Run this workflow with no `approve` input. The agent converts the sources, proposes fixes and
+#      uploads `agent-out` (proposals, report, audit log, evidence) as an artifact. Nothing is applied.
+#   2. Review proposals/P-*.sql and agent/agent_report.md in that artifact.
+#   3. Run it again with `from_run` = the first run's id, `approve` = the ids you accept and `approver` = your
+#      name. Each approval is hash-checked against the reviewed proposal and refused if you are the maker,
+#      the proposal is not green or the converted file changed. Approved code is opened as a pull request,
+#      so a second reviewer signs off before merge.
+#
+# Needs: repository secret ANTHROPIC_API_KEY (or run with offline: true), and Settings > Actions > General >
+# "Allow GitHub Actions to create and approve pull requests".
+name: Conversion agent PR
+
+on:
+  workflow_dispatch:
+    inputs:
+      sources:
+        description: Source files or folders (space separated)
+        default: examples/tsql/corebanking.sql examples/oracle/loans.sql
+      maps:
+        description: Schema maps (space separated --map values)
+        default: dbo=core LOANS=loans
+      offline:
+        description: Use the deterministic mock model (no API key)
+        type: boolean
+        default: false
+      from_run:
+        description: Run id of the proposing run (step 3 only)
+        default: ""
+      approve:
+        description: Proposal ids to apply, e.g. "P-0002 P-0003" (step 3 only)
+        default: ""
+      approver:
+        description: Your name, recorded in the audit log and evidence (step 3 only)
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: read
+
+jobs:
+  propose:
+    if: inputs.approve == ''
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      MIGCONV_SANDBOX_DSN: postgresql://postgres:postgres@localhost:5432/postgres
+      MIGCONV_SIGNING_KEY: ${{ secrets.MIGCONV_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[agent]"
+      - name: Agent run (proposals only)
+        run: |
+          maps=""; for m in ${{ inputs.maps }}; do maps="$maps --map $m"; done
+          migconv agent run ${{ inputs.sources }} $maps --snake-case ${{ inputs.offline && '--offline' || '' }} \
+            --schema-sql examples/target/postgres_schema.sql --setup-sql examples/agent/setup.sql \
+            --cases examples/agent/cases.yaml --out agent-out
+          cat agent-out/agent/agent_report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-out
+          path: agent-out/
+
+  approve:
+    if: inputs.approve != ''
+    runs-on: ubuntu-latest
+    env:
+      MIGCONV_SIGNING_KEY: ${{ secrets.MIGCONV_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-out
+          path: agent-out
+          run-id: ${{ inputs.from_run }}
+          github-token: ${{ github.token }}
+      - name: Apply approved proposals (maker-checker, hash-checked)
+        env:
+          APPROVER: ${{ inputs.approver }}
+          APPROVE: ${{ inputs.approve }}
+        run: |
+          test -n "$APPROVER" || { echo "approver is required"; exit 1; }
+          for id in $APPROVE; do
+            migconv agent apply agent-out --approve "$id" --approver "$APPROVER (via ${{ github.actor }})" --execute
+          done
+          migconv agent audit agent-out
+          migconv verify-evidence agent-out
+          mkdir -p migrations/postgres && cp -r agent-out/converted/. migrations/postgres/
+          cp agent-out/manifest.json agent-out/agent/agent_audit.jsonl migrations/postgres/
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: agent/approved-${{ github.run_id }}
+          commit-message: "Approved agent conversions: ${{ inputs.approve }}"
+          title: "Approved agent conversions: ${{ inputs.approve }}"
+          body: |
+            Proposals ${{ inputs.approve }} from run ${{ inputs.from_run }}, approved by ${{ inputs.approver }}
+            (triggered by @${{ github.actor }}). Every approval is in `agent_audit.jsonl` (hash-chained) and the
+            evidence manifest. A second reviewer approves this pull request before it is merged.
+          add-paths: migrations/postgres

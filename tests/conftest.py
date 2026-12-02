@@ -47,3 +47,18 @@ def pg_dsn():
     srv = pgserver.get_server(tempfile.mkdtemp(), cleanup_mode="stop")
     yield srv.get_uri()
     srv.cleanup()
+
+
+@pytest.fixture
+def sandbox_dsn(pg_dsn, request):
+    """A fresh, empty database on the test server for one agent sandbox (the sandbox resets schemas)."""
+    import psycopg
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    name = "agent_" + "".join(ch for ch in request.node.name.lower() if ch.isalnum())[:40]
+    with psycopg.connect(pg_dsn, autocommit=True) as c:
+        c.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+        c.execute(f"CREATE DATABASE {name}")
+    params = conninfo_to_dict(pg_dsn)
+    params["dbname"] = name
+    yield make_conninfo(**params)

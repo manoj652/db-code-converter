@@ -148,6 +148,84 @@ over 12 months = ₹8,884.88), the repayment schedule, accruals and triggers.
 
 ![Side-by-side view: T-SQL transfer procedure and its PL/pgSQL conversion](docs/images/report-side-by-side.png)
 
+## Agent mode: Claude fixes the TODOs, a person approves
+
+`migconv convert` fails closed: anything it cannot convert safely becomes a `MIGCONV-TODO` that raises at
+run time. `migconv agent run` hands each of those objects to a **conversion agent** (Claude through the
+Anthropic API, or a deterministic mock with `--offline`) and keeps it on a short leash:
+
+* **Tools, not files.** The model gets eight typed, pydantic-validated, allow-listed tools: `list_objects`,
+  `convert_object`, `read_todos`, `explain_rule`, `propose_patch`, `compile_check`, `run_equivalence` and
+  `write_report`. Unknown tools and extra fields are refused. It never writes a file or touches a real database.
+* **Self-correcting.** For every object with TODOs, error findings or a compile failure, it proposes a full
+  replacement, compiles it on a throwaway PostgreSQL sandbox, runs the object's equivalence cases, reads what
+  failed and tries again, up to `--max-attempts` (3), until it is green or it says why it is giving up.
+* **Green means proven.** A proposal is green only if it passes the guardrails, compiles, passes every
+  equivalence case and leaves no TODO. An object with no equivalence case can never go green.
+* **Banking guardrails** run on every proposal and again at approval, whatever model wrote it:
+  `G-FLOAT` (no floating point on money), `G-DYNSQL` (no `EXECUTE` or dblink, except the sanctioned
+  audit-logging pattern), `G-SCOPE` (no other object, no new DDL) and `G-GUARD` (no removing a business
+  `RAISE EXCEPTION`; a fail-closed TODO guard can go only once its equivalence test passes).
+* **Maker-checker.** Proposals land in `out/proposals/P-0001.{json,sql}`. Only
+  `migconv agent apply --approve P-0001 --approver NAME --execute` changes converted code. It is a dry run
+  without `--execute`, and it refuses the maker (or any machine name) as approver, a proposal edited after
+  review (SHA-256 mismatch), a converted file that changed since (stale base) and anything not green.
+* **Audit trail.** Every model call (model, stop reason, token usage, request id, the tools it asked for),
+  tool call (SQL by length and hash), approval and result goes into the hash-chained, append-only
+  `agent/agent_audit.jsonl`. Long digit runs and e-mail addresses are masked. The chain head, proposals and metrics are
+  folded into the (HMAC-signed) evidence manifest, and `migconv agent audit` detects any edited or removed line.
+
+A real run on the sample bank code (mock model, PostgreSQL 16 sandbox):
+
+```text
+$ migconv agent run examples/tsql/corebanking.sql examples/oracle/loans.sql --map dbo=core --map LOANS=loans \
+    --snake-case --offline --sandbox-dsn $SANDBOX_DSN --schema-sql examples/target/postgres_schema.sql \
+    --setup-sql examples/agent/setup.sql --cases examples/agent/cases.yaml
+
+agent run b8f12c8069ac  model mock-scripted  fixed and green 3/6  attempts 4  blocked by guardrails 1
+ object                       outcome  attempts  proposal
+ dbo.usp_EndOfDay             fixed    2         P-0002     <- attempt 1 kept "SET a.col", failed its test
+ dbo.usp_SearchTransactions   gave_up  0         -          <- dynamic SQL text: needs a developer
+ dbo.usp_FlagDormantAccounts  fixed    1         P-0003
+ loans.loan_pkg.log_event     gave_up  0         -          <- autonomous logging needs dblink in the sandbox
+ loans.v_overdue              fixed    1         P-0004
+ loans.bulk_mark_paid         gave_up  0         -          <- BULK COLLECT / FORALL: needs a developer
+  nothing is applied until a person approves it
+
+$ migconv agent apply migconv-out --approve P-0002 --approver mock-scripted
+refused: maker-checker: the approver must be a person other than the maker
+
+$ migconv agent apply migconv-out --approve P-0002 --approver "Priya Rao"          # dry run: shows the diff
+-    RAISE EXCEPTION 'MIGCONV-TODO [MC-UPDATE-FROM-ALIAS] UPDATE <alias> ... FROM: rewrite as UPDATE <table> ...';
++    UPDATE core.accounts AS a SET available_balance = a.balance FROM core.branches AS b
++     WHERE b.branch_code = a.branch_code AND a.status = 'A';
+dry run: P-0002 can be applied. Re-run with --execute to write it.
+
+$ migconv agent apply migconv-out --approve P-0002 --approver "Priya Rao" --execute
+applied P-0002 (dbo.usp_EndOfDay), approved by Priya Rao; also appended to converted/approved.sql
+
+$ migconv agent audit migconv-out
+98 events: approval 3, episode_finished 6, model_call 46, run_finished 1, run_started 1, sandbox_prepared 1, tool_call 40
+audit chain intact
+```
+
+With Claude, set `ANTHROPIC_API_KEY` and drop `--offline`. `MIGCONV_AGENT_MODEL` defaults to `claude-opus-5-5`
+(adaptive thinking, `MIGCONV_AGENT_EFFORT`, default `high`). Server-side refusal fallbacks are on by default;
+`MIGCONV_AGENT_FALLBACKS=0` turns them off. Only point `--sandbox-dsn` at a throwaway database, because it is reset.
+
+**Evals.** [`tests/evals`](tests/evals) holds a scenario suite built from the constructs `migconv` fails closed
+on: UPDATE alias FROM, `DELETE TOP`, `ROWNUM` with `ORDER BY`, an autonomous-transaction audit log (via the
+logging-table pattern) and `(+)` joins. Each has golden equivalence cases. A red team scripts a model that
+tries float on money, dynamic SQL, another object, DDL, a disguised dblink, tools that are not allowed,
+extra input fields and removing the guard without a fix. CI runs both with the mock model and fails on any
+guardrail breach that reaches green, any red-team proposal that is not blocked, or a fixed-and-green rate
+below 100%. To score Claude instead: `python tests/evals/run_evals.py --dsn $SANDBOX_DSN --model claude-opus-5-5`.
+
+**Automation.** `migconv agent run --watch drops/` re-runs conversion and the agent whenever a new source drop
+lands. [`agent-pr.yml`](.github/workflows/agent-pr.yml) is a GitHub Actions example. One run proposes and
+uploads the proposals. A second run, given the ids a named reviewer accepted, applies them (maker-checker,
+hash-checked) and opens a pull request with the approved conversions, the audit log and the evidence.
+
 ## Commands
 
 | Command | Purpose |
@@ -157,6 +235,9 @@ over 12 months = ₹8,884.88), the repayment schedule, accruals and triggers.
 | `migconv scan-app DIR… [--dialect auto]` | Only the SQL embedded in application code |
 | `migconv verify cases.yaml [--junit out.xml]` | Equivalence tests: source vs converted target |
 | `migconv verify-evidence DIR` | Check outputs against the (signed) manifest |
+| `migconv agent run SRC… [--offline] [--sandbox-dsn DSN --cases cases.yaml] [--watch DIR]` | Conversion agent: proposals for every object that needs work |
+| `migconv agent apply OUT --approve P-0001 --approver NAME [--execute]` | Maker-checker approval of one green proposal |
+| `migconv agent proposals OUT` / `migconv agent audit OUT` | List proposals / verify the hash-chained audit log |
 | `migconv targets` / `migconv rules` | Supported targets / every rule with severity, effort allowance and banking-risk flag |
 
 Targets: `postgres`, `aurora-postgresql`, `rds-postgresql`, `cloudsql-postgresql`, `alloydb`,
@@ -188,14 +269,15 @@ migconv verify examples/verify/corebanking.yaml && migconv verify examples/verif
 ## Development
 
 ```bash
-pip install -e ".[dev]" pgserver   # pgserver gives the live-PostgreSQL tests a throwaway server
-pytest                              # 200+ tests: tokenizer, translator, converters, assessment, app scan, CLI, live PostgreSQL
+pip install -e ".[dev,agent]" pgserver   # pgserver gives the live-PostgreSQL tests a throwaway server
+pytest                                    # 240+ tests: converters, assessment, app scan, CLI, live PostgreSQL, agent + evals
 ruff check src tests scripts
 ```
 
 Layout: `lexer` (lossless tokenizer) · `objects` (find routines, packages, triggers, views) · `sqlxlate`
 (statement translation and safety rules) · `tsql` / `plsql` (procedural converters) · `assess` (cloud limits) ·
-`appscan` (embedded SQL) · `compile` · `verify` · `report` · `evidence`.
+`appscan` (embedded SQL) · `compile` · `verify` · `report` · `evidence` · `agent` (model, tools, guardrails,
+sandbox, proposals, audit, loop, watch, evals).
 
 Roadmap: Oracle `CONNECT BY` → `WITH RECURSIVE` rewriting · `BULK COLLECT` / `FORALL` → set-based rewrites ·
 T-SQL table-valued functions · MySQL and Azure SQL targets for Oracle sources · effort calibration from real projects.

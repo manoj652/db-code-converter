@@ -77,3 +77,27 @@ def verify(out_dir: Path, key: str | None = None) -> list[str]:
         elif not hmac.compare_digest(sig["value"], hmac.new(key.encode(), _canonical(body), hashlib.sha256).hexdigest()):
             problems.append("signature mismatch: manifest was altered or the key is wrong")
     return problems
+
+
+def reattest(out_dir: Path, extra: dict[str, Any] | None = None) -> Path:
+    """Re-hash every output under ``out_dir`` into the existing manifest (after agent runs and approvals).
+
+    Source hashes, project and verdict are kept; ``extra`` (e.g. the agent summary and the audit-chain
+    head) is merged in; the manifest is re-signed when MIGCONV_SIGNING_KEY is set.
+    """
+    path = out_dir / MANIFEST
+    body: dict[str, Any] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
+        "schema": "migconv-evidence/1", "sources": []}
+    body.pop("signature", None)
+    files = [p for p in out_dir.rglob("*") if p.is_file() and p.name != MANIFEST]
+    body["files"] = [{"path": p.relative_to(out_dir).as_posix(), "sha256": _sha256(p), "bytes": p.stat().st_size}
+                     for p in sorted(files, key=lambda x: x.relative_to(out_dir).as_posix())]
+    body["generated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    body["tool"] = f"migconv {__version__}"
+    body.update(extra or {})
+    key = os.environ.get(KEY_ENV)
+    body["signature"] = ({"alg": "HMAC-SHA256", "key_env": KEY_ENV,
+                          "value": hmac.new(key.encode(), _canonical(body), hashlib.sha256).hexdigest()}
+                         if key else None)
+    path.write_text(json.dumps(body, indent=2, default=str), encoding="utf-8")
+    return path

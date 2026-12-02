@@ -1,0 +1,33 @@
+# Golden equivalence cases for the agent eval scenarios (tests/evals/sources). Expected rows are what the
+# source engines return on tests/evals/setup.sql. Each case runs in a transaction that is rolled back.
+cases:
+  - name: UPDATE alias FROM refreshes active accounts only
+    object: dbo.usp_RefreshAvailable
+    run: "CALL core.usp_refresh_available()"
+    check: "SELECT account_number, available_balance FROM core.accounts ORDER BY account_number"
+    expect: [["ACC1", 1000.00], ["ACC2", 50.00], ["ACC3", 10.00], ["ACC4", 5.00]]
+
+  - name: DELETE TOP purges at most n old audit rows
+    object: dbo.usp_PurgeAuditBatch
+    run: "CALL core.usp_purge_audit_batch('2025-01-01')"
+    check: "SELECT COUNT(*) FILTER (WHERE changed_at < '2025-01-01'), COUNT(*) FROM core.audit_trail"
+    expect: [[1, 2]]
+
+  - name: ROWNUM with ORDER BY returns the latest loan (intended semantics, flagged for sign-off)
+    object: loans.latest_loan
+    check: "CALL loans.latest_loan('BR0001', NULL)"
+    expect: [[1003]]
+
+  - name: (+) join keeps loans without unpaid instalments
+    object: loans.v_unpaid
+    check: "SELECT loan_id, installment_no FROM loans.v_unpaid ORDER BY loan_id, installment_no"
+    expect: [[1001, 2], [1002, 1], [1003, null]]
+
+  - name: Autonomous audit log row survives the caller's rollback
+    object: loans.ops_log.note
+    run:
+      - "CALL ops_log.note(1001, 'eval {token}')"
+      - "ROLLBACK"
+    check: "SELECT loan_id, message FROM loans.loan_audit_log WHERE message = 'eval {token}'"
+    expect: [[1001, "eval {token}"]]
+    note: needs dblink in the sandbox
