@@ -1,0 +1,32 @@
+# Equivalence cases the conversion agent must pass before a proposal can go green.
+# Expected rows are the source system's results on the same data (examples/agent/setup.sql).
+# Each case runs in a transaction that is rolled back; {token} is a fresh random value per run.
+#   migconv agent run examples/tsql/corebanking.sql examples/oracle/loans.sql --map dbo=core --map LOANS=loans \
+#     --snake-case --sandbox-dsn $SANDBOX_DSN --schema-sql examples/target/postgres_schema.sql \
+#     --setup-sql examples/agent/setup.sql --cases examples/agent/cases.yaml
+cases:
+  - name: End of day refreshes available balance for active accounts only
+    object: dbo.usp_EndOfDay
+    run: "CALL core.usp_end_of_day(CURRENT_DATE, NULL)"
+    check: "SELECT account_number, available_balance FROM core.accounts ORDER BY account_number"
+    expect: [["ACC1", 1000.00], ["ACC2", 50.00], ["ACC3", 10.00], ["ACC4", 5.00]]
+
+  - name: Dormancy flags active accounts with no posting in 365 days
+    object: dbo.usp_FlagDormantAccounts
+    run: "CALL core.usp_flag_dormant_accounts(NULL)"
+    check: "SELECT account_number, status FROM core.accounts ORDER BY account_number"
+    expect: [["ACC1", "A"], ["ACC2", "D"], ["ACC3", "D"], ["ACC4", "D"]]
+
+  - name: Overdue view keeps Oracle's (+) join semantics (filter on the optional side)
+    object: loans.v_overdue
+    check: "SELECT loan_id, installment_no, emi_amt FROM loans.v_overdue ORDER BY loan_id, installment_no"
+    expect: [[1001, 2, 8884.88], [1002, 1, 5000.00]]
+
+  - name: Audit log row survives the caller's rollback (autonomous transaction)
+    object: loans.loan_pkg.log_event
+    run:
+      - "CALL loan_pkg.log_event(1001, 'agent-case {token}')"
+      - "ROLLBACK"
+    check: "SELECT loan_id, message FROM loans.loan_audit_log WHERE message = 'agent-case {token}'"
+    expect: [[1001, "agent-case {token}"]]
+    note: needs the dblink extension in the sandbox

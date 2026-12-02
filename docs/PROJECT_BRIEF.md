@@ -30,6 +30,13 @@ The refined requirement this project was built from.
 > available) and run YAML equivalence cases that execute the same scenario on the source database and the
 > converted target and compare results or errors.
 >
+> **Agent mode (0.2.0):** a Claude conversion agent works through every object that still needs manual work,
+> using typed, allow-listed tools only. It proposes a fix, compiles it on a sandbox, runs the equivalence cases
+> and self-corrects until green or out of attempts. Banking guardrails (no float on money, no dynamic SQL, no
+> other objects or DDL, no removed fail-closed guards) and maker-checker approval with hash checks keep
+> people in control. A hash-chained audit log of every model call, tool call and approval goes into the
+> evidence manifest. An eval suite and red team run in CI with a deterministic mock model.
+>
 > **Engineering bar:** typed Python 3.10+, a lossless tokenizer, unit tests that need no database, tests that
 > execute the converted banking code on PostgreSQL, and a GitHub Actions equivalence workflow with SQL Server,
 > Oracle and PostgreSQL containers. A Pages demo of the sample reports, and a README a hiring manager in banking
