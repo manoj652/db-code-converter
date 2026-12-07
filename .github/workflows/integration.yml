@@ -18,24 +18,26 @@ jobs:
         image: mcr.microsoft.com/mssql/server:2022-latest
         env:
           ACCEPT_EULA: "Y"
-          MSSQL_SA_PASSWORD: "REMOVED"
+          MSSQL_SA_PASSWORD: ${{ format('Lab{0}x{1}!', github.run_id, github.run_attempt) }}
         ports: ["1433:1433"]
       oracle:
         image: gvenzl/oracle-free:23-slim
         env:
-          ORACLE_PASSWORD: REMOVED
+          ORACLE_PASSWORD: ${{ format('Lab{0}x{1}', github.run_id, github.run_attempt) }}
         ports: ["1521:1521"]
         options: >-
           --health-cmd healthcheck.sh --health-interval 10s --health-timeout 5s --health-retries 30
       postgres:
         image: postgres:16
         env:
-          POSTGRES_PASSWORD: REMOVED
+          POSTGRES_HOST_AUTH_METHOD: trust   # throwaway CI container, no password
         ports: ["5432:5432"]
         options: >-
           --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
     env:
       PG_DSN: postgresql://postgres@localhost:5432/postgres
+      MSSQL_SA_PASSWORD: ${{ format('Lab{0}x{1}!', github.run_id, github.run_attempt) }}
+      ORA_PASSWORD: ${{ format('Lab{0}x{1}', github.run_id, github.run_attempt) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

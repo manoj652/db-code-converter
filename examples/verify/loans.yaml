@@ -7,7 +7,7 @@ source:
   dsn: "${ORA_HOST:-localhost}:1521/${ORA_SERVICE:-FREEPDB1}"
 target:
   engine: postgres
-  dsn: "${PG_DSN:-postgresql://postgres@localhost:5432/postgres}"
+  dsn: "${PG_DSN}"
 
 cases:
   - name: EMI calculation

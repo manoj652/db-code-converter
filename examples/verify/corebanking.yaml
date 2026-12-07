@@ -2,10 +2,10 @@
 #   migconv verify examples/verify/corebanking.yaml
 source:
   engine: sqlserver
-  odbc: "DRIVER={${MSSQL_DRIVER:-ODBC Driver 18 for SQL Server}};SERVER=${MSSQL_HOST:-localhost},1433;DATABASE=CoreBanking;UID=sa;PWD=${MSSQL_SA_PASSWORD:-REMOVED};Encrypt=yes;TrustServerCertificate=yes"
+  odbc: "DRIVER={${MSSQL_DRIVER:-ODBC Driver 18 for SQL Server}};SERVER=${MSSQL_HOST:-localhost},1433;DATABASE=CoreBanking;UID=sa;PWD=${MSSQL_SA_PASSWORD};Encrypt=yes;TrustServerCertificate=yes"
 target:
   engine: postgres
-  dsn: "${PG_DSN:-postgresql://postgres@localhost:5432/postgres}"
+  dsn: "${PG_DSN}"
 
 cases:
   - name: Transfer moves money between accounts

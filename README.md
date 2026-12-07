@@ -258,6 +258,8 @@ Targets: `postgres`, `aurora-postgresql`, `rds-postgresql`, `cloudsql-postgresql
 ## Lab
 
 ```bash
+cp .env.example .env                                  # choose your own lab passwords; .env is git-ignored
+set -a; . ./.env; set +a
 docker compose up -d                                  # SQL Server 2022, Oracle 23ai Free, PostgreSQL 16
 pip install -e ".[all,dev]"
 python scripts/live_lab.py sqlserver && python scripts/live_lab.py oracle

@@ -5,3 +5,6 @@ __pycache__/
 .ruff_cache/
 migconv-out/
 migconv-*/
+.env
+.env.*
+!.env.example

@@ -20,6 +20,13 @@ EX = ROOT / "examples"
 E = os.environ.get
 
 
+def secret(name: str) -> str:
+    """Lab passwords come only from the environment (.env.example), never from code."""
+    if name not in os.environ:
+        sys.exit(f"Set {name} first (copy .env.example to .env and load it).")
+    return os.environ[name]
+
+
 def wait(fn, what: str, timeout: int = 600):
     start, last = time.time(), None
     while time.time() - start < timeout:
@@ -41,7 +48,7 @@ def sqlserver() -> None:
 
     driver = E("MSSQL_DRIVER", "ODBC Driver 18 for SQL Server")
     base = (f"DRIVER={{{driver}}};SERVER={E('MSSQL_HOST', 'localhost')},1433;UID=sa;"
-            f"PWD={E('MSSQL_SA_PASSWORD', 'REMOVED')};Encrypt=yes;TrustServerCertificate=yes")
+            f"PWD={secret('MSSQL_SA_PASSWORD')};Encrypt=yes;TrustServerCertificate=yes")
     conn = wait(lambda: pyodbc.connect(base, autocommit=True, timeout=5), "SQL Server")
     for b in _batches(EX / "verify" / "sqlserver_setup.sql", r"^\s*GO\s*$"):
         conn.cursor().execute(b)
@@ -56,7 +63,7 @@ def oracle() -> None:
     import oracledb
 
     dsn = f"{E('ORA_HOST', 'localhost')}:1521/{E('ORA_SERVICE', 'FREEPDB1')}"
-    conn = wait(lambda: oracledb.connect(user="system", password=E("ORA_PASSWORD", ""), dsn=dsn), "Oracle")
+    conn = wait(lambda: oracledb.connect(user="system", password=secret("ORA_PASSWORD"), dsn=dsn), "Oracle")
     cur = conn.cursor()
     for path in (EX / "verify" / "oracle_setup.sql", EX / "oracle" / "loans.sql"):
         for stmt in _batches(path, r"^\s*/\s*$"):
@@ -73,7 +80,7 @@ def oracle() -> None:
 def postgres(out_dir: str) -> None:
     import psycopg
 
-    dsn = E("PG_DSN", "postgresql://postgres@localhost:5432/postgres")
+    dsn = secret("PG_DSN")
     with wait(lambda: psycopg.connect(dsn, autocommit=True), "PostgreSQL") as c:
         c.execute((EX / "target" / "postgres_schema.sql").read_text(encoding="utf-8"))
         c.execute((Path(out_dir) / "converted" / "deploy.sql").read_text(encoding="utf-8"))
