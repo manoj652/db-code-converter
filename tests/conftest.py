@@ -33,6 +33,21 @@ def by_name(bank_run):
     return {o.fqn: o for o in bank_run.objects}
 
 
+@pytest.fixture
+def nameless(tmp_path, monkeypatch) -> str:
+    """Run as a user with no name, like `docker run --user 10001`. Returns what the evidence should say.
+
+    The lookup itself is real, so it fails the way it does on this system and Python version. `tmp_path` comes
+    first because pytest won't use a temporary folder that belongs to another user id.
+    """
+    for var in ("LOGNAME", "USER", "LNAME", "USERNAME"):
+        monkeypatch.delenv(var, raising=False)
+    if not hasattr(os, "getuid"):  # Windows has no user ids, but it knows the account without the variables
+        return os.getlogin()
+    monkeypatch.setattr(os, "getuid", lambda: 10001)  # not in /etc/passwd
+    return "uid-10001"
+
+
 @pytest.fixture(scope="session")
 def pg_dsn():
     """A live PostgreSQL: MIGCONV_PG_DSN (CI service) or a throwaway pgserver; skipped otherwise."""
