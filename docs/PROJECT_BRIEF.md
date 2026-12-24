@@ -1,6 +1,6 @@
 # Project brief
 
-The refined requirement this project was built from.
+What this project set out to do.
 
 > Build **db-code-converter** (`migconv`), an open-source, production-quality CLI that converts the *code* of
 > banks moving from **SQL Server or Oracle** to the cloud, as the companion to db-migration-validator (which
@@ -39,5 +39,5 @@ The refined requirement this project was built from.
 >
 > **Engineering bar:** typed Python 3.10+, a lossless tokenizer, unit tests that need no database, tests that
 > execute the converted banking code on PostgreSQL, and a GitHub Actions equivalence workflow with SQL Server,
-> Oracle and PostgreSQL containers. A Pages demo of the sample reports, and a README a hiring manager in banking
-> can evaluate in two minutes.
+> Oracle and PostgreSQL containers. A Pages demo of the sample reports, and a README that explains the tool
+> in two minutes.

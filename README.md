@@ -288,7 +288,7 @@ T-SQL table-valued functions Â· MySQL and Azure SQL targets for Oracle sources Â
 
 Built by **Manoj**. I work on SQL Server and Oracle migrations to AWS, Google Cloud and Azure: assessment,
 schema and code conversion, data movement, reconciliation and cut-over, with the controls regulated
-institutions need. **Open to database-migration and data-platform roles and contracts, especially in banking and
-financial services:** [GitHub](https://github.com/manoj652)
+institutions need. **Open to forward deployed engineer roles, especially in banking and financial
+services:** [GitHub](https://github.com/manoj652)
 
 MIT licensed. See [LICENSE](LICENSE).
