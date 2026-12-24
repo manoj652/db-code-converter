@@ -88,8 +88,8 @@ migconv convert examples/tsql/corebanking.sql examples/oracle/loans.sql \
 ```
 
 ```text
-CoreBanking & loan book  (oracle+tsql -> Amazon Aurora PostgreSQL)
-MANUAL WORK REQUIRED   automated 70%   effort ~ 33.1 h   banking-risk items 32
+Database code conversion  (oracle+tsql -> Amazon Aurora PostgreSQL)
+MANUAL WORK REQUIRED   automated 70%   effort ~ 31.8 h   banking-risk items 32
  object                          target                          status
  dbo.usp_TransferFunds           core.usp_transfer_funds         converted, review
  dbo.usp_EndOfDay                core.usp_end_of_day             needs manual work
