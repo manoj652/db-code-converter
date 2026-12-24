@@ -1,10 +1,14 @@
+import getpass
 import json
+import os
 import xml.etree.ElementTree as ET
 
+import pytest
 from conftest import BATCH, EX, ORACLE, TSQL
 from typer.testing import CliRunner
 
 from migconv.cli import app
+from migconv.evidence import os_user
 from migconv.issues import RULES
 
 runner = CliRunner()
@@ -54,6 +58,30 @@ def test_convert_writes_code_reports_and_evidence(tmp_path):
     (out / "converted" / "deploy.sql").write_text("-- tampered", encoding="utf-8")
     bad = runner.invoke(app, ["verify-evidence", str(out)])
     assert bad.exit_code == 1 and "modified file: converted/deploy.sql" in bad.output
+
+
+def test_evidence_is_written_for_a_user_with_no_name(tmp_path, nameless):
+    res, out = convert(tmp_path, "-f", "json")
+    assert res.exit_code == 1 and "MANUAL WORK REQUIRED" in res.output, res.output  # the verdict, not a crash
+    assert json.loads((out / "manifest.json").read_text(encoding="utf-8"))["operator"] == nameless
+    assert runner.invoke(app, ["verify-evidence", str(out)]).exit_code == 0
+
+
+@pytest.mark.parametrize("error", [OSError, KeyError, ImportError])
+def test_os_user_is_a_name_or_a_number_but_never_a_guess(error, monkeypatch):
+    def fail():
+        raise error  # which one it is depends on the Python version and the system
+
+    monkeypatch.setattr(getpass, "getuser", lambda: "asha")
+    assert os_user() == "asha"
+    monkeypatch.setattr(getpass, "getuser", fail)
+    monkeypatch.setattr(os, "getuid", lambda: 10001, raising=False)
+    assert os_user() == "uid-10001"
+    monkeypatch.delattr(os, "getuid")  # Windows
+    monkeypatch.setattr(os, "getlogin", lambda: "ASHA")
+    assert os_user() == "ASHA"
+    monkeypatch.setattr(os, "getlogin", lambda: (_ for _ in ()).throw(OSError))
+    assert os_user() is None
 
 
 def test_fail_on_never(tmp_path):

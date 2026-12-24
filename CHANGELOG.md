@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Under a user id that has no name, as in a container started with `docker run --user 10001`, `migconv convert` and
+  `migconv agent run` crashed before writing `manifest.json`. The manifest now records the id, as `uid-10001`.
+
 ## 0.2.0 (2026-12-02)
 
 ### Added: conversion agent (`migconv agent`)

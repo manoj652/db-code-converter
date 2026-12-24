@@ -81,6 +81,12 @@ jobs:
             -o reports/conversion --fail-on never
           migconv assess examples/tsql/batch_ops.sql --target azure-sql-database -o reports/assessment
           cat reports/conversion/report.md >> "$GITHUB_STEP_SUMMARY"
+      # Containers often run under a user id that has no name. The evidence has to be written there too.
+      - run: |
+          sudo setpriv --reuid 10001 --regid "$(id -g)" --clear-groups env -i PATH="$PATH" HOME=/ \
+            migconv convert examples/tsql/corebanking.sql examples/oracle/loans.sql \
+            --map dbo=core --map LOANS=loans --snake-case --fail-on never -o /tmp/no-name -f json
+          jq -e '.operator == "uid-10001"' /tmp/no-name/manifest.json
       - uses: actions/upload-artifact@v4
         with:
           name: sample-reports

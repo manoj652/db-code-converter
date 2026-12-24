@@ -31,6 +31,23 @@ def _canonical(d: dict[str, Any]) -> bytes:
     return json.dumps(d, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
 
 
+def os_user() -> str | None:
+    """Who the system says is running this: a name, or ``uid-<number>`` for a user id that has no name.
+
+    Containers often run under such an id (``docker run --user 10001``). None if the system can't say.
+    """
+    try:
+        return getpass.getuser()
+    except (OSError, KeyError, ImportError):  # OSError from Python 3.13 on, the other two before it
+        pass
+    if hasattr(os, "getuid"):
+        return f"uid-{os.getuid()}"
+    try:
+        return os.getlogin()  # Windows has no user ids, but knows the account without the variables
+    except OSError:
+        return None
+
+
 def write_manifest(run: Run, out_dir: Path, outputs: list[Path], record_operator: bool = True) -> Path:
     files = []
     for p in sorted(set(outputs), key=str):
@@ -40,7 +57,7 @@ def write_manifest(run: Run, out_dir: Path, outputs: list[Path], record_operator
         "schema": "migconv-evidence/1",
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "tool": f"migconv {__version__}",
-        "operator": getpass.getuser() if record_operator else None,
+        "operator": os_user() if record_operator else None,
         "host": socket.gethostname() if record_operator else None,
         "project": run.project,
         "target": run.target,
